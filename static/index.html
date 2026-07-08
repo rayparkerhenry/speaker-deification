@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Speaker Recognition PoC</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #ffffff;
+      color: #000000;
+      margin: 0;
+      padding: 0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .top-bar {
+      background-color: #e64a19;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      padding: 10px 20px;
+      box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    }
+
+    .top-bar img {
+      width: 50px;
+      height: 50px;
+      margin-right: 10px;
+    }
+
+    .top-bar h1 {
+      font-size: 20px;
+      margin: 0;
+    }
+    .footer-bar {
+      background-color: #2e2e2e;
+      color: #c2c2c2;
+      display: flex;
+      align-items: center;
+      padding: 10px 20px;
+      box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    }
+
+    /* .footer-bar img {
+      width: 50px;
+      height: 20px;
+      margin-right: 10px;
+    } */
+
+    .footer-bar h1 {
+      font-size: 8px;
+      margin: 0;
+    }
+
+    .container {
+      text-align: center;
+      background: rgba(0, 0, 0, 0.05);
+      padding: 30px 50px;
+      border-radius: 10px;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+      margin: auto;
+      max-width: 600px;
+    }
+
+    h1 {
+      margin-bottom: 20px;
+      font-size: 24px;
+    }
+
+    .btn {
+      display: inline-block;
+      margin: 10px;
+      padding: 15px 30px;
+      font-size: 16px;
+      color: #ffffff;
+      background: #e64a19;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 0.3s ease;
+    }
+    .btn:disabled, .btn[disabled] {
+        background: #c2c2c2;
+    }
+
+    .btn:hover {
+      background: #422222;
+    }
+
+    .log {
+      margin-top: 20px;
+      background: rgba(0, 0, 0, 0.1);
+      padding: 10px;
+      border-radius: 5px;
+      text-align: left;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+
+    .log-entry {
+      margin: 5px 0;
+    }
+
+    .log-entry span {
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="top-bar">
+    <img src="static/logo.png" alt="Logo">
+    <h1 style="font-size: 26px;">Speaker Recognition PoC</h1>
+  </div>
+
+  <div class="container">
+    <button class="btn start" id="startBtn">Start Recording</button>
+    <button class="btn end" id="stopBtn" disabled>Stop Recording</button>
+    <div class="log" id="logContainer">
+      <p><strong>Log:</strong></p>
+    </div>
+    <audio id="audioPlayer" controls></audio>
+  </div>
+   
+  <div>
+
+</div>
+
+  <script>
+    let mediaRecorder;
+    let audioChunks = [];
+    let isRecording = false;
+    let refereceTime = null;
+    let recEndTime = null;
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const logContainer = document.getElementById('logContainer');
+    const audioPlayer = document.getElementById('audioPlayer');
+
+    function logEntry(message, speaker, timestamp) {
+      const entry = document.createElement('p');
+      entry.className = 'log-entry';
+      if (timestamp === undefined) {
+        timestamp = new Date()
+      } 
+      const formatedTimestamp = timestamp.toLocaleTimeString();
+      if (speaker) {
+        entry.innerHTML = `<span>[${formatedTimestamp}]</span> ${speaker}: ${message}`;
+      } else {
+        entry.innerHTML = `<span>[${formatedTimestamp}]</span> ${message}`;
+      }
+      logContainer.appendChild(entry);
+      logContainer.scrollTop = logContainer.scrollHeight;
+    }
+
+    // Request microphone access
+    async function setupRecording() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            mediaRecorder = new MediaRecorder(stream);
+
+            mediaRecorder.ondataavailable = (event) => {
+                audioChunks.push(event.data);
+            };
+
+            mediaRecorder.onstop = async () => {
+                const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
+                audioPlayer.src = URL.createObjectURL(audioBlob);
+                
+                // Upload the recorded audio
+                const formData = new FormData();
+                formData.append('audio_file', audioBlob, 'recording.wav');
+                
+                try {
+                    const response = await fetch('/upload', {
+                        method: 'POST',
+                        body: formData
+                    });
+                    
+                    if (response.ok) {
+                        // console.log('Audio uploaded successfully');
+                        const data = await response.json();
+                        // console.log(data);
+                        for (let i = 0; i < data.length; i++) {
+                            let timestamp = new Date(refereceTime.getTime() + data[i].ts);
+                            logEntry(data[i].text, data[i].name, timestamp);
+                        }
+                        logEntry('Recording stopped.', "", recEndTime);
+                    } else {
+                        console.error('Upload failed');
+                    }
+                } catch (error) {
+                    console.error('Upload error:', error);
+                }
+            };
+        } catch (err) {
+            console.error('Error accessing microphone:', err);
+            alert('Error accessing microphone. Please ensure you have granted microphone permissions.');
+        }
+    }
+
+    startBtn.addEventListener('click', () => {
+        if (!mediaRecorder) {
+            setupRecording();
+            return;
+        }
+
+        if (!isRecording) {
+            // Start recording
+            refereceTime = new Date();
+            logEntry('Recording started.', "");
+            audioChunks = [];
+            mediaRecorder.start();
+            console.log('Recording started.');
+            isRecording = true;
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+        }
+    });
+
+    stopBtn.addEventListener('click', () => {
+
+        if (isRecording) {
+            // Stop recording
+            logEntry('Stopping the recording.', "");
+            mediaRecorder.stop();
+            isRecording = false;
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            recEndTime = new Date();
+        }
+        
+    });
+
+    // Initial setup
+    setupRecording();
+
+  </script>
+</body>
+</html>

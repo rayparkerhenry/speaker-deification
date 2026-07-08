@@ -1,0 +1,7 @@
+python-dotenv
+requests
+fastapi
+uvicorn
+python-multipart
+torch
+transformers
